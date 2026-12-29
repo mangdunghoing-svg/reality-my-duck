@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function own(uid) { return request.auth != null && request.auth.uid == uid; }
+
+    // Each account can only reach its own drive.
+    match /users/{uid} {
+      match /items/{id} {
+        allow read, delete: if own(uid);
+        allow create, update: if own(uid)
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() < 256
+          && request.resource.data.type in ['file', 'folder'];
+      }
+      match /blobs/{blob} {
+        allow read, delete: if own(uid);
+        allow create, update: if own(uid)
+          && request.resource.data.size is int && request.resource.data.size <= 314572800
+          && request.resource.data.pub is bool;
+        match /chunks/{n} {
+          // Bytes are readable by the owner, or by anyone while the owner shares the file.
+          allow get: if own(uid) || get(/databases/$(db)/documents/users/$(uid)/blobs/$(blob)).data.pub == true;
+          allow list, delete: if own(uid);
+          allow create: if own(uid)
+            && request.resource.data.keys().hasOnly(['d'])
+            && request.resource.data.d is bytes && request.resource.data.d.size() <= 1000000;
+        }
+      }
+    }
+
+    // Share links: readable only by someone who has the 20-character id.
+    match /shares/{s} {
+      allow get: if true;
+      allow create: if own(request.resource.data.uid);
+      allow update: if own(resource.data.uid) && request.resource.data.uid == resource.data.uid;
+      allow delete: if resource == null ? request.auth != null : own(resource.data.uid);
+    }
+
+    // Reality My DUCK — 본인만 자기 섬 저장을 읽고 쓸 수 있음
+    match /rmd_saves/{uid} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['json', 'name', 'island', 'at'])
+        && request.resource.data.json is string && request.resource.data.json.size() < 900000;
+    }
+  }
+}
